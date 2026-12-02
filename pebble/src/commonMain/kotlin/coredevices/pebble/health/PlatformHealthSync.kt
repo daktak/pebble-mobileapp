@@ -14,6 +14,7 @@ import com.viktormykhailiv.kmp.health.records.metadata.Device
 import com.viktormykhailiv.kmp.health.records.metadata.DeviceType
 import com.viktormykhailiv.kmp.health.records.metadata.Metadata
 import coredevices.util.AppResumed
+import io.rebble.libpebblecommon.connection.AppContext
 import io.rebble.libpebblecommon.connection.HealthDataApi
 import io.rebble.libpebblecommon.connection.LibPebble
 import io.rebble.libpebblecommon.database.entity.OverlayDataEntity
@@ -31,10 +32,16 @@ internal expect fun exerciseWriteTypes(): List<HealthDataType>
 
 internal expect fun supportsSleepWriting(): Boolean
 
+internal expect fun supportsRestingHeartRateWriting(): Boolean
+
+/** Writes a single resting-heart-rate record for a given day-start epoch second. Returns true on success. */
+internal expect suspend fun writeRestingHeartRate(appContext: AppContext, dayStartEpochSec: Long, bpm: Int): Boolean
+
 class PlatformHealthSync(
     private val libPebble: LibPebble,
     private val tracker: HealthSyncTracker,
     private val appResumed: AppResumed,
+    private val appContext: AppContext,
     healthManager: Lazy<HealthManager>,
     private val healthDataApi: HealthDataApi,
 ) {
@@ -68,6 +75,7 @@ class PlatformHealthSync(
         ) + exerciseWriteTypes()
 
         private const val STEPS_SYNC_CHUNK_SIZE = 1000
+        private const val RESTING_HR_SYNC_DAYS_LOOKBACK = 30
     }
 
     /** Check if the health platform is available on this device. */
@@ -122,6 +130,7 @@ class PlatformHealthSync(
             }
             syncStepsAndHeartRate()
             syncOverlays()
+            syncRestingHeartRate()
             logger.d { "Health platform sync completed" }
         } catch (e: Exception) {
             logger.e(e) { "Health platform sync failed" }
@@ -265,6 +274,31 @@ class PlatformHealthSync(
 
         if (maxSyncedTimestamp > lastTimestamp) {
             tracker.lastSyncedOverlayTimestamp = maxSyncedTimestamp
+        }
+    }
+
+    private suspend fun syncRestingHeartRate() {
+        if (!supportsRestingHeartRateWriting()) return
+
+        // Day boundaries must match Health.getRestingHeartRate / getDailySleepSession, which group by
+        // the local (device time-zone) calendar day.
+        val zone = java.time.ZoneId.systemDefault()
+        val todayStart = java.time.ZonedDateTime.now(zone)
+            .toLocalDate()
+            .atStartOfDay(zone)
+            .toEpochSecond()
+        val oldestDay = todayStart - (RESTING_HR_SYNC_DAYS_LOOKBACK - 1) * 86400
+
+        for (i in 0 until RESTING_HR_SYNC_DAYS_LOOKBACK) {
+            val dayStart = oldestDay + i * 86400
+            val bpm = healthDataApi.getRestingHeartRate(dayStart)
+            if (bpm == null) continue
+
+            val success = writeRestingHeartRate(appContext, dayStart, bpm)
+            if (!success) {
+                logger.w { "Failed to write resting heart rate for day $dayStart" }
+                // Continue with remaining days rather than aborting the whole sync.
+            }
         }
     }
 

@@ -18,6 +18,7 @@ import coredevices.ring.agent.builtin_servlets.bugreport.BugReporter
 import coredevices.ring.agent.integrations.providers.DefaultDestinationPrompter
 import coredevices.pebble.health.HealthSyncTracker
 import coredevices.pebble.health.PlatformHealthSync
+import io.rebble.libpebblecommon.connection.AppContext
 import coredevices.coreapp.push.PushMessaging
 import coredevices.coreapp.ui.navigation.CoreDeepLinkHandler
 import coredevices.coreapp.ui.screens.BugReportProcessor
@@ -134,6 +135,6 @@ val utilModule = module {
     singleOf(::KirinkiTranscriptionService)
     single<UsersDao> { UsersDaoImpl({ get() }, get(), get(), get(), get()) }
     singleOf(::HealthSyncTracker)
-    single { PlatformHealthSync(get(), get(), get(), lazy { get() }, get()) }
+    single { PlatformHealthSync(get(), get(), get(), get(), lazy { get() }, get()) }
     single { EngDashOtaApiImpl() } bind EngDashOtaApi::class
 }
